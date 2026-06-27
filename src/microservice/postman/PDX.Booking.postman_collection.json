@@ -1,0 +1,216 @@
+{
+  "info": {
+    "_postman_id": "b00c1a90-0000-4000-8000-pdxbooking01",
+    "name": "PDX Booking API",
+    "description": "HTTP collection for the extracted PDX.Booking microservice (api/v1/bookings).\n\nThe booking lifecycle is async/event-driven: Create returns 200 OK with status **Pending** immediately; the final state (Confirmed / Failed / Refunded) arrives later via the Booking <-> Payment saga over Azure Service Bus. So after Create/Cancel, poll **Get Booking** to observe the eventual state.\n\nVariables (set in the environment 'PDX Booking - Local'):\n- baseUrl: Booking API root (default http://localhost:5098)\n- customerId, inventoryItemId: sample GUIDs for the request body\n- idempotencyKey: set by 'Create Booking' pre-request (new GUID each run)\n- bookingId: captured by 'Create Booking' test from the response\n\nFlow to demo: Create Booking -> Get Booking (Pending -> Confirmed) -> Cancel Booking -> Get Booking (Cancelled -> Refunded).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "Create Booking (success -> Pending)",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// Fresh idempotency key each run so each create is a distinct booking.",
+              "pm.environment.set('idempotencyKey', pm.variables.replaceIn('{{$guid}}'));",
+              "// Seed sample ids if the environment doesn't have them yet.",
+              "if (!pm.environment.get('customerId')) pm.environment.set('customerId', pm.variables.replaceIn('{{$guid}}'));",
+              "if (!pm.environment.get('inventoryItemId')) pm.environment.set('inventoryItemId', pm.variables.replaceIn('{{$guid}}'));"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('200 OK', () => pm.expect(pm.response.code).to.eql(200));",
+              "const body = pm.response.json();",
+              "pm.environment.set('bookingId', body.id);",
+              "pm.test('status is Pending', () => pm.expect(body.status).to.eql('Pending'));",
+              "console.log('bookingId =', body.id);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Idempotency-Key", "value": "{{idempotencyKey}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"customerId\": \"{{customerId}}\",\n  \"currency\": \"USD\",\n  \"items\": [\n    { \"inventoryItemId\": \"{{inventoryItemId}}\", \"quantity\": 1, \"unitPrice\": 100 }\n  ]\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/bookings",
+          "host": [ "{{baseUrl}}" ],
+          "path": [ "api", "v1", "bookings" ]
+        },
+        "description": "Creates a booking. Returns 200 + BookingView (status Pending) and publishes BookingCreated; Payment charges (amount <= 10000 -> captured) and the booking becomes Confirmed asynchronously. Poll Get Booking to see it."
+      }
+    },
+    {
+      "name": "Create Booking (decline -> Failed)",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.environment.set('idempotencyKey', pm.variables.replaceIn('{{$guid}}'));",
+              "if (!pm.environment.get('customerId')) pm.environment.set('customerId', pm.variables.replaceIn('{{$guid}}'));",
+              "if (!pm.environment.get('inventoryItemId')) pm.environment.set('inventoryItemId', pm.variables.replaceIn('{{$guid}}'));"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('200 OK', () => pm.expect(pm.response.code).to.eql(200));",
+              "const body = pm.response.json();",
+              "pm.environment.set('bookingId', body.id);",
+              "pm.test('status is Pending (Failed arrives later via saga)', () => pm.expect(body.status).to.eql('Pending'));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Idempotency-Key", "value": "{{idempotencyKey}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"customerId\": \"{{customerId}}\",\n  \"currency\": \"USD\",\n  \"items\": [\n    { \"inventoryItemId\": \"{{inventoryItemId}}\", \"quantity\": 1, \"unitPrice\": 20000 }\n  ]\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/bookings",
+          "host": [ "{{baseUrl}}" ],
+          "path": [ "api", "v1", "bookings" ]
+        },
+        "description": "Total > 10000 -> Payment declines (PaymentDeclinedException) -> PaymentFailed -> booking becomes Failed. The POST still returns Pending immediately; Get Booking shows Failed once the saga completes."
+      }
+    },
+    {
+      "name": "Create Booking (idempotent retry - same key)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('200 OK', () => pm.expect(pm.response.code).to.eql(200));",
+              "const body = pm.response.json();",
+              "pm.test('returns the same existing booking', () => pm.expect(body.id).to.eql(pm.environment.get('bookingId')));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Idempotency-Key", "value": "{{idempotencyKey}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"customerId\": \"{{customerId}}\",\n  \"currency\": \"USD\",\n  \"items\": [\n    { \"inventoryItemId\": \"{{inventoryItemId}}\", \"quantity\": 1, \"unitPrice\": 100 }\n  ]\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/bookings",
+          "host": [ "{{baseUrl}}" ],
+          "path": [ "api", "v1", "bookings" ]
+        },
+        "description": "Reuses the SAME Idempotency-Key as the previous Create (no pre-request regeneration). The service returns the existing booking instead of creating a new one (EC2 duplicate-submit). Run a 'Create Booking' first."
+      }
+    },
+    {
+      "name": "Get Booking",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('200 OK', () => pm.expect(pm.response.code).to.eql(200));",
+              "const body = pm.response.json();",
+              "console.log('status =', body.status);",
+              "pm.test('has a known status', () => pm.expect(['Pending','Confirmed','Failed','Cancelled','Refunded']).to.include(body.status));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/bookings/{{bookingId}}",
+          "host": [ "{{baseUrl}}" ],
+          "path": [ "api", "v1", "bookings", "{{bookingId}}" ]
+        },
+        "description": "Reads the current booking. Poll this after Create/Cancel to watch the eventual state transition driven by the saga."
+      }
+    },
+    {
+      "name": "Cancel Booking",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('200 OK (only from Confirmed)', () => pm.expect(pm.response.code).to.eql(200));",
+              "const body = pm.response.json();",
+              "pm.test('status is Cancelled', () => pm.expect(body.status).to.eql('Cancelled'));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/bookings/{{bookingId}}/cancel",
+          "host": [ "{{baseUrl}}" ],
+          "path": [ "api", "v1", "bookings", "{{bookingId}}", "cancel" ]
+        },
+        "description": "Cancels a Confirmed booking -> Cancelled, publishes BookingCancelled -> Payment refunds -> RefundCompleted -> booking becomes Refunded asynchronously. Returns 409 if the booking is not Confirmed."
+      }
+    },
+    {
+      "name": "Replay Booking",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('200 OK', () => pm.expect(pm.response.code).to.eql(200));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/bookings/{{bookingId}}/replay",
+          "host": [ "{{baseUrl}}" ],
+          "path": [ "api", "v1", "bookings", "{{bookingId}}", "replay" ]
+        },
+        "description": "Recovery backstop: re-publishes BookingCreated for this booking (for a lost post-commit publish). Useful if a booking is stuck Pending because its event never reached the bus."
+      }
+    }
+  ],
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:5098" }
+  ]
+}

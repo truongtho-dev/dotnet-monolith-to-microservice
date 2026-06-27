@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <!-- Needs ASP.NET Core types for the global exception handler + model-validation filter. -->
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.EntityFrameworkCore" Version="8.0.*" />
+    <PackageReference Include="FluentValidation" Version="11.11.*" />
+    <!-- Azure Service Bus transport now lives in Core so both the Booking microservice and the legacy
+         monolith (PDX.Api) eventing adapter can reuse it. -->
+    <PackageReference Include="Azure.Messaging.ServiceBus" Version="7.18.*" />
+  </ItemGroup>
+
+</Project>

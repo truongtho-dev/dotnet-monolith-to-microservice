@@ -1,0 +1,6 @@
+@PDX.Booking.Api_HostAddress = http://localhost:5098
+
+GET {{PDX.Booking.Api_HostAddress}}/weatherforecast/
+Accept: application/json
+
+###
